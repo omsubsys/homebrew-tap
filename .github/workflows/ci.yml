@@ -1,0 +1,125 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      cask-artifact:
+        description: Artifact holding a generated omsubsys.rb to test instead
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/test-update-cask
+
+  cask:
+    runs-on: macos-15 # Apple silicon
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      APP: /Applications/omsubsys.app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: inputs.cask-artifact != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.cask-artifact }}
+          path: Casks
+
+      - name: Update Homebrew
+        run: |
+          test "$(uname -m)" = arm64
+          brew update
+          brew --version
+
+      # On main this is exactly the command people run, on a Homebrew that has
+      # never seen the tap. Otherwise the tap is this checkout.
+      - name: Install
+        env:
+          LOCAL: ${{ inputs.cask-artifact != '' || github.ref != 'refs/heads/main' }}
+        run: |
+          test ! -e "$APP"
+          if [ "$LOCAL" = true ]; then
+            git -c user.name=ci -c user.email=ci@invalid commit --allow-empty -qam 'Cask under test'
+            git checkout -qB under-test
+            brew tap omsubsys/tap "$GITHUB_WORKSPACE"
+          fi
+          brew install --cask omsubsys/tap/omsubsys
+
+      - name: Check the app
+        run: |
+          version=$(sed -n 's/^  version "\(.*\)"$/\1/p' Casks/omsubsys.rb)
+          test -x "$APP/Contents/MacOS/omsubsys"
+          test "$(defaults read "$APP/Contents/Info" CFBundleShortVersionString)" = "$version"
+          codesign --verify --strict --verbose=2 "$APP"
+          # Quarantined and not notarized, hence the caveat about Open Anyway.
+          xattr -p com.apple.quarantine "$APP"
+          spctl --assess --type execute -vv "$APP" || echo 'Gatekeeper rejects it, as expected'
+
+      # Unofficial taps are not held to notarization unless --signing is given.
+      - name: Style and audit
+        run: |
+          brew style omsubsys/tap
+          brew audit --cask --strict --online omsubsys/tap/omsubsys
+          ! grep -Eq '^ *zap' Casks/omsubsys.rb
+
+      - name: Make stand-ins for saved machines, VM disks and SSH keys
+        run: |
+          support="$HOME/Library/Application Support/omarchy-launchpad"
+          test ! -e "$support"
+          test ! -e "$HOME/.ssh/seams-vm"
+          for file in \
+            "$support/omarchy-launchpad.local" \
+            "$support/omarchy-launchpad.machines.json" \
+            "$support/VMs/ci-stand-in/shell/disk.img" \
+            "$support/VMs/ci-stand-in/shell/guest-password" \
+            "$HOME/.ssh/seams-vm/client" \
+            "$HOME/.ssh/seams-vm/client.pub" \
+            "$HOME/.ssh/seams-vm/known_hosts"
+          do
+            mkdir -p "$(dirname "$file")"
+            echo "stand-in for $(basename "$file")" > "$file"
+            shasum -a 256 "$file" >> "$RUNNER_TEMP/stand-ins"
+          done
+
+      - name: Uninstall
+        run: |
+          brew uninstall --cask omsubsys
+          test ! -e "$APP"
+          shasum -a 256 -c "$RUNNER_TEMP/stand-ins"
+
+      - name: Upgrade from a made-up older version
+        run: |
+          tap=$(brew --repository omsubsys/tap)
+          version=$(sed -n 's/^  version "\(.*\)"$/\1/p' "$tap/Casks/omsubsys.rb")
+          # Version 0.0.1 that downloads the current disk image.
+          sed -i '' -e "s/#{version}/$version/g" -e 's/^  version ".*"$/  version "0.0.1"/' \
+            "$tap/Casks/omsubsys.rb"
+          brew install --cask omsubsys/tap/omsubsys
+          test "$(brew list --cask --versions omsubsys)" = 'omsubsys 0.0.1'
+          git -C "$tap" checkout -q -- Casks/omsubsys.rb
+          brew upgrade --cask omsubsys
+          test "$(brew list --cask --versions omsubsys)" = "omsubsys $version"
+          codesign --verify --strict "$APP"
+          shasum -a 256 -c "$RUNNER_TEMP/stand-ins"
+
+      - name: Uninstall with --zap
+        run: |
+          brew uninstall --zap --cask omsubsys
+          test ! -e "$APP"
+          shasum -a 256 -c "$RUNNER_TEMP/stand-ins"
