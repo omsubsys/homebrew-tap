@@ -1,0 +1,78 @@
+name: Update cask
+
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: update-${{ github.ref }}
+
+jobs:
+  # Runs omsubsys's make-cask, so this job can only read.
+  generate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.update.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # releases/latest leaves out drafts and prereleases.
+          tag=$(gh api repos/omsubsys/omsubsys/releases/latest --jq .tag_name)
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Not a stable version tag" >&2; exit 1; }
+          release=$RUNNER_TEMP/release
+          gh release download "$tag" --repo omsubsys/omsubsys --dir "$release" \
+            --pattern "omsubsys-${tag#v}-macos.dmg" --pattern SHA256SUMS
+
+          # make-cask as released, or from main if the tag predates it.
+          source=$RUNNER_TEMP/source
+          git clone --quiet --no-checkout https://github.com/omsubsys/omsubsys.git "$source"
+          git -C "$source" show "refs/tags/$tag:scripts/make-cask" > "$release/make-cask" 2> /dev/null ||
+            git -C "$source" show origin/main:scripts/make-cask > "$release/make-cask"
+
+          scripts/update-cask "$tag" "$release" Casks/omsubsys.rb
+          if git diff --quiet -- Casks; then changed=false; else changed=true; fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+      - if: steps.update.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cask
+          path: Casks/omsubsys.rb
+          retention-days: 7
+
+  # A push made with GITHUB_TOKEN starts no workflows, so test before pushing.
+  test:
+    needs: generate
+    if: needs.generate.outputs.changed == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      cask-artifact: cask
+
+  publish:
+    needs: [generate, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cask
+          path: Casks
+      - run: |
+          version=$(sed -n 's/^  version "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' Casks/omsubsys.rb)
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Update omsubsys to $version" Casks/omsubsys.rb
+          git push origin "HEAD:$GITHUB_REF_NAME"

@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Runs scripts/update-cask on stand-in releases, with a stand-in make-cask.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+fail() { echo "test-update-cask: $*" >&2; exit 1; }
+
+cat > "$work/make-cask" <<'STUB'
+printf 'cask "omsubsys" do\n  version "%s"\n  sha256 "%s"\nend\n' "$1" "$2"
+STUB
+release() {
+    echo "disk image $1 ${2:-}" > "$work/omsubsys-$1-macos.dmg"
+    (cd "$work" && shasum -a 256 "omsubsys-$1-macos.dmg" > SHA256SUMS)
+}
+start() {
+    release 1.9.0
+    printf '  version "1.9.0"\n  sha256 "%s"\n' "$(cut -c1-64 "$work/SHA256SUMS")" > "$work/cask.rb"
+    cp "$work/cask.rb" "$work/before.rb"
+}
+refuse() {
+    if scripts/update-cask "$1" "$work" "$work/cask.rb" > /dev/null 2>&1; then fail "accepted: $1 ($2)"; fi
+    cmp -s "$work/cask.rb" "$work/before.rb" || fail "changed the cask: $2"
+}
+
+start
+scripts/update-cask v1.9.0 "$work" "$work/cask.rb" > /dev/null
+cmp -s "$work/cask.rb" "$work/before.rb" || fail 'changed an up-to-date cask'
+
+release 1.9.0 replaced
+refuse v1.9.0 'replaced disk image'
+release 1.8.9
+refuse v1.8.9 'downgrade'
+for tag in 2.0.0 v2.0 v2.0.0-rc.1 v02.0.0 nightly 'v2.0.0; id' 'v2.0.0"' $'v2.0.0\nv3.0.0'; do
+    refuse "$tag" 'malformed tag'
+done
+release 2.0.0
+echo "$(printf '0%.0s' {1..64})  omsubsys-2.0.0-macos.dmg" > "$work/SHA256SUMS"
+refuse v2.0.0 'wrong checksum'
+
+release 1.10.0
+scripts/update-cask v1.10.0 "$work" "$work/cask.rb" > /dev/null
+grep -qxF '  version "1.10.0"' "$work/cask.rb" || fail 'did not update to 1.10.0'
+echo 'test-update-cask: ok'

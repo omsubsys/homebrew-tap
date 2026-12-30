@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Rewrite the cask for a newer stable release, from already-downloaded files.
+# Usage: scripts/update-cask TAG DIR CASK
+# DIR holds the release's DMG and SHA256SUMS, and omsubsys's scripts/make-cask.
+# TAG is untrusted. CASK is left alone unless TAG is a newer version.
+set -euo pipefail
+fail() { echo "update-cask: $*" >&2; exit 1; }
+[ $# -eq 3 ] || fail 'usage: scripts/update-cask TAG DIR CASK'
+tag=$1 dir=$2 cask=$3
+
+number='(0|[1-9][0-9]{0,8})'
+[[ $tag =~ ^v$number\.$number\.$number$ ]] || fail "not a stable version tag: $(printf '%q' "$tag")"
+new=${tag#v}
+
+old=$(sed -n 's/^  version "\([0-9.]*\)"$/\1/p' "$cask")
+[[ "v$old" =~ ^v$number\.$number\.$number$ ]] || fail "cannot read the version in $cask"
+old_sum=$(sed -n 's/^  sha256 "\([0-9a-f]\{64\}\)"$/\1/p' "$cask")
+
+name=omsubsys-$new-macos.dmg
+sum=$(shasum -a 256 < "$dir/$name")
+sum=${sum%% *}
+listed=$(awk -v name="$name" '$2 == name || $2 == "*" name { print $1 }' "$dir/SHA256SUMS")
+[ "$listed" = "$sum" ] || fail "$name does not match SHA256SUMS"
+
+if [ "$new" = "$old" ]; then
+    # A replaced disk image under the same version needs a person to look.
+    [ "$sum" = "$old_sum" ] || fail "$name changed without a new version"
+    echo "update-cask: already at $old"
+    exit 0
+fi
+newest=$(printf '%s\n%s\n' "$old" "$new" | sort -V | tail -n 1)
+[ "$newest" = "$new" ] || fail "refusing to downgrade from $old to $new"
+
+out=$(mktemp)
+trap 'rm -f "$out"' EXIT
+env -i PATH="$PATH" sh "$dir/make-cask" "$new" "$sum" > "$out"
+grep -qxF "  version \"$new\"" "$out" || fail 'make-cask wrote another version'
+grep -qxF "  sha256 \"$sum\"" "$out" || fail 'make-cask wrote another checksum'
+! grep -Eq '^ *zap' "$out" || fail 'the cask must not have a zap stanza'
+cp "$out" "$cask"
+echo "update-cask: $old -> $new"
