@@ -72,7 +72,11 @@ jobs:
           spctl --assess --type execute -vv "$APP" || echo 'Gatekeeper rejects it, as expected'
 
       # Unofficial taps are not held to notarization unless --signing is given.
+      # Without a token the audit shares a small GitHub API limit with every
+      # other user of the runner's address. This one can only read this repository.
       - name: Style and audit
+        env:
+          HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
         run: |
           brew style omsubsys/tap
           brew audit --cask --strict --online omsubsys/tap/omsubsys
