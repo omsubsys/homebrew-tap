@@ -53,4 +53,18 @@ stub "$url"
 scripts/update-cask v1.10.0 "$work" "$work/cask.rb" > /dev/null
 grep -qxF '  version "1.10.0"' "$work/cask.rb" || fail 'did not update to 1.10.0'
 grep -qxF "  sha256 \"$(cut -c1-64 "$work/SHA256SUMS")\"" "$work/cask.rb" || fail 'did not update the checksum'
-echo 'test-update-cask: ok'
+# What publish runs on the file it is handed.
+sum=$(printf 'a%.0s' {1..64})
+casked() { printf '  version "%s"\n  %s\n' "$1" "$2" > "$work/$3.rb"; }
+casked 1.0.0 "sha256 \"$sum\"" old
+casked 2.0.0 "sha256 \"$sum\"" new
+scripts/check-cask-change "$work/old.rb" "$work/new.rb" || fail 'rejected a version bump'
+rejected() {
+    casked "$1" "$2" new
+    if scripts/check-cask-change "$work/old.rb" "$work/new.rb" > /dev/null 2>&1; then fail "accepted: $3"; fi
+}
+rejected 2.0.0 sha256 'bare sha256 line'
+rejected 2.0.0 "sha256 \"${sum:1}\"" 'short sha256'
+rejected 2.0.0 "sha256 \"$sum\""$'\n  sha256 :no_check' 'second sha256 line'
+rejected 00.2.0 "sha256 \"$sum\"" 'leading zeros'
+echo 'test-update-cask: ok\'
