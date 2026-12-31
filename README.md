@@ -39,11 +39,14 @@ brew uninstall --cask omsubsys
 
 This removes the app only. These stay, even with `--zap`:
 
-- `~/Library/Application Support/omarchy-launchpad` — saved machines and VM disks
+- `~/Library/Application Support/omarchy-launchpad` — saved machines, VM disks, the VM runtime and remote app launchers
+- `~/Library/Preferences/dev.app-omarchy-launchpad.omarchy-launchpad.plist` — preferences
 - `~/.ssh/seams-vm` — SSH keys and known hosts for local VMs
 
 ## How the cask is updated
 
-[Update cask](.github/workflows/update.yml) runs every six hours, and can be run by hand from the Actions tab. It takes the latest stable release, checks the downloaded disk image against the release's `SHA256SUMS`, writes the cask with omsubsys's `scripts/make-cask`, tests it on a Mac and then commits it. It refuses older versions. `Casks/omsubsys.rb` is generated, so change `make-cask` rather than the cask.
+[Update cask](.github/workflows/update.yml) runs every six hours, and can be run by hand from the Actions tab. It takes the latest stable release, checks the downloaded disk image against the release's `SHA256SUMS`, runs omsubsys's `scripts/make-cask`, tests the result on a Mac and then commits it. It refuses older versions.
+
+It can change only the `version` and `sha256` lines. To change anything else, open a pull request here that edits `Casks/omsubsys.rb`, and make the same change to `make-cask` in omsubsys. If the two differ anywhere else, the next release's update fails and publishes nothing until they match.
 
 GitHub turns off scheduled workflows in a repository with no activity for 60 days. If that happens, enable it again in the Actions tab.
