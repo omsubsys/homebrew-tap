@@ -76,18 +76,26 @@ jobs:
         run: |
           brew style omsubsys/tap
           brew audit --cask --strict --online omsubsys/tap/omsubsys
-          ! grep -Eq '^ *zap' Casks/omsubsys.rb
+          if grep -En '^ *(zap|uninstall|(uninstall_)?(preflight|postflight))( |$)' Casks/omsubsys.rb; then
+            echo 'The cask must only install and remove the app' >&2
+            exit 1
+          fi
 
-      - name: Make stand-ins for saved machines, VM disks and SSH keys
+      - name: Make stand-ins for the app's saved data and SSH keys
         run: |
           support="$HOME/Library/Application Support/omarchy-launchpad"
           test ! -e "$support"
           test ! -e "$HOME/.ssh/seams-vm"
+          preferences="$HOME/Library/Preferences/dev.app-omarchy-launchpad.omarchy-launchpad.plist"
+          test ! -e "$preferences"
           for file in \
             "$support/omarchy-launchpad.local" \
             "$support/omarchy-launchpad.machines.json" \
             "$support/VMs/ci-stand-in/shell/disk.img" \
             "$support/VMs/ci-stand-in/shell/guest-password" \
+            "$support/Runtime/Contents/MacOS/omarchy-vm-helper" \
+            "$support/Remote Apps/ci-stand-in.app/Contents/Info.plist" \
+            "$preferences" \
             "$HOME/.ssh/seams-vm/client" \
             "$HOME/.ssh/seams-vm/client.pub" \
             "$HOME/.ssh/seams-vm/known_hosts"

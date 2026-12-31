@@ -2,7 +2,8 @@
 # Rewrite the cask for a newer stable release, from already-downloaded files.
 # Usage: scripts/update-cask TAG DIR CASK
 # DIR holds the release's DMG and SHA256SUMS, and omsubsys's scripts/make-cask.
-# TAG is untrusted. CASK is left alone unless TAG is a newer version.
+# TAG is untrusted. CASK is left alone unless TAG is a newer version and
+# make-cask's output differs from it only in the version and sha256.
 set -euo pipefail
 fail() { echo "update-cask: $*" >&2; exit 1; }
 [ $# -eq 3 ] || fail 'usage: scripts/update-cask TAG DIR CASK'
@@ -36,6 +37,6 @@ trap 'rm -f "$out"' EXIT
 env -i PATH="$PATH" sh "$dir/make-cask" "$new" "$sum" > "$out"
 grep -qxF "  version \"$new\"" "$out" || fail 'make-cask wrote another version'
 grep -qxF "  sha256 \"$sum\"" "$out" || fail 'make-cask wrote another checksum'
-! grep -Eq '^ *zap' "$out" || fail 'the cask must not have a zap stanza'
+"$(dirname "$0")/check-cask-change" "$cask" "$out"
 cp "$out" "$cask"
 echo "update-cask: $old -> $new"
