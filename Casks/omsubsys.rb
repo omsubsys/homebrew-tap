@@ -1,6 +1,6 @@
 cask "omsubsys" do
-  version "0.1.0"
-  sha256 "822677a9f8786f8760c83b651e03058662707a242de4928a4b452d871ffeaeee"
+  version "0.1.1"
+  sha256 "ddc2f6558fae5e36b139522aa899f63ff7f35940ca18aad1c51bfc432ef454a0"
 
   url "https://github.com/omsubsys/omsubsys/releases/download/v#{version}/omsubsys-#{version}-macos.dmg"
   name "omsubsys"
