@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Allow an unattended change to the cask only if it moves to a newer version
+# and differs in nothing but the version and sha256 lines.
+# Usage: scripts/check-cask-change OLD NEW
+# NEW is untrusted.
+set -euo pipefail
+fail() { echo "check-cask-change: $*" >&2; exit 1; }
+[ $# -eq 2 ] || fail 'usage: scripts/check-cask-change OLD NEW'
+
+number='(0|[1-9][0-9]{0,8})'
+version_line="^  version \"$number\\.$number\\.$number\"\$"
+sha_line='^  sha256 "[0-9a-f]{64}"$'
+for file in "$1" "$2"; do
+    for stanza in version sha256; do
+        [ "$(grep -Ec "^ *$stanza( |\$)" "$file")" = 1 ] || fail "$file needs exactly one $stanza line"
+    done
+    grep -Eq "$version_line" "$file" || fail "$file has no normal version, like 1.2.3"
+    grep -Eq "$sha_line" "$file" || fail "$file has no full sha256"
+done
+
+version() { sed -n 's/^  version "\([0-9.]*\)"$/\1/p' "$1"; }
+rest() { sed -E -e "s/$version_line/  version/" -e "s/$sha_line/  sha256/" "$1"; }
+
+if ! cmp -s <(rest "$1") <(rest "$2"); then
+    diff <(rest "$1") <(rest "$2") >&2 || true
+    fail 'more than the version and sha256 would change; make that change in a reviewed pull request'
+fi
+old=$(version "$1")
+new=$(version "$2")
+[ "$old" != "$new" ] && [ "$(printf '%s\n%s\n' "$old" "$new" | sort -V | tail -n 1)" = "$new" ] ||
+    fail "$new is not newer than $old"

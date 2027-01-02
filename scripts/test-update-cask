@@ -6,16 +6,22 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 fail() { echo "test-update-cask: $*" >&2; exit 1; }
 
-cat > "$work/make-cask" <<'STUB'
-printf 'cask "omsubsys" do\n  version "%s"\n  sha256 "%s"\nend\n' "$1" "$2"
+# A stand-in make-cask; stub URL EXTRA varies what else it writes.
+stub() {
+    cat > "$work/make-cask" <<STUB
+printf 'cask "omsubsys" do\\n  version "%s"\\n  sha256 "%s"\\n\\n' "\$1" "\$2"
+printf '%s\\n' '  url "$1"' '  app "omsubsys.app"' ${2:+'$2'} end
 STUB
+}
+url='https://example.invalid/v#{version}.dmg'
 release() {
     echo "disk image $1 ${2:-}" > "$work/omsubsys-$1-macos.dmg"
     (cd "$work" && shasum -a 256 "omsubsys-$1-macos.dmg" > SHA256SUMS)
 }
 start() {
     release 1.9.0
-    printf '  version "1.9.0"\n  sha256 "%s"\n' "$(cut -c1-64 "$work/SHA256SUMS")" > "$work/cask.rb"
+    stub "$url"
+    sh "$work/make-cask" 1.9.0 "$(cut -c1-64 "$work/SHA256SUMS")" > "$work/cask.rb"
     cp "$work/cask.rb" "$work/before.rb"
 }
 refuse() {
@@ -39,6 +45,26 @@ echo "$(printf '0%.0s' {1..64})  omsubsys-2.0.0-macos.dmg" > "$work/SHA256SUMS"
 refuse v2.0.0 'wrong checksum'
 
 release 1.10.0
+stub 'https://example.invalid/other.dmg'
+refuse v1.10.0 'changed url'
+stub "$url" '  uninstall delete: "~/Documents"'
+refuse v1.10.0 'added uninstall stanza'
+stub "$url"
 scripts/update-cask v1.10.0 "$work" "$work/cask.rb" > /dev/null
 grep -qxF '  version "1.10.0"' "$work/cask.rb" || fail 'did not update to 1.10.0'
+grep -qxF "  sha256 \"$(cut -c1-64 "$work/SHA256SUMS")\"" "$work/cask.rb" || fail 'did not update the checksum'
+# What publish runs on the file it is handed.
+sum=$(printf 'a%.0s' {1..64})
+casked() { printf '  version "%s"\n  %s\n' "$1" "$2" > "$work/$3.rb"; }
+casked 1.0.0 "sha256 \"$sum\"" old
+casked 2.0.0 "sha256 \"$sum\"" new
+scripts/check-cask-change "$work/old.rb" "$work/new.rb" || fail 'rejected a version bump'
+rejected() {
+    casked "$1" "$2" new
+    if scripts/check-cask-change "$work/old.rb" "$work/new.rb" > /dev/null 2>&1; then fail "accepted: $3"; fi
+}
+rejected 2.0.0 sha256 'bare sha256 line'
+rejected 2.0.0 "sha256 \"${sum:1}\"" 'short sha256'
+rejected 2.0.0 "sha256 \"$sum\""$'\n  sha256 :no_check' 'second sha256 line'
+rejected 00.2.0 "sha256 \"$sum\"" 'leading zeros'
 echo 'test-update-cask: ok'
